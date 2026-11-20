@@ -103,7 +103,7 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
   </section>
 
   <section class="card" id="keyBox">
-    <span class="label">Gemini API key · model: Gemini 3.8 Flash</span>
+    <span class="label">Gemini API key · Gemini 3.8 Flash (backup: 3.5)</span>
     <div class="row">
       <input id="key" type="password" placeholder="Paste your Gemini API key" autocomplete="off" aria-label="Gemini API key">
       <button class="ghost" id="showKey" type="button">Show</button>
@@ -352,16 +352,16 @@ async function aiResult(i){
   const pal = palette(i), orient = i.naturalWidth / i.naturalHeight < .85 ? 'Vertical portrait' : i.naturalWidth / i.naturalHeight > 1.2 ? 'Horizontal landscape' : 'Square';
   const ask = `Analyze the VISUAL ART STYLE of this image: medium, rendering technique, lighting, color treatment, texture, effects, mood. Return JSON only with keys: name (a short style title), tagline (one line describing the medium), effects (short phrase), environment (short phrase on background and depth), descriptive_prompt (an image-generation prompt that recreates the composition and style, starting with the ${orient} orientation and ending with the palette hex codes ${pal.map(p => p.hex).join(', ')}), style_prompt (same style description with no subject and no composition, reusable as a style reference, also ending with the palette hex codes).`;
   const body = JSON.stringify({ contents: [{ parts: [{ text: ask }, { inline_data: { mime_type: 'image/jpeg', data } }] }], generationConfig: { responseMimeType: 'application/json' } });
-  const models = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  const models = ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
   let res, j, used = models[0];
   for (const m of models) {
     used = m;
-    for (let t = 0; t < 2; t++) {
+    for (let t = 0; t < 3; t++) {
       res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent?key=' + encodeURIComponent(key), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
       j = await res.json().catch(() => ({}));
       if (res.status !== 503) break;
       status('Gemini is busy, retrying…');
-      await new Promise(r => setTimeout(r, 1500));
+      await new Promise(r => setTimeout(r, 2000 * (t + 1)));
     }
     if (res.ok || ![404, 429, 500, 503].includes(res.status)) break;
     status('Trying another Gemini model…');
