@@ -50,6 +50,20 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
 .box p{margin:0;font:13.5px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 .copy{border-radius:9px;padding:8px 13px;font-size:14px;border:1px solid var(--line);background:var(--card)}
 .copy.main{background:var(--accent);border-color:var(--accent);color:#fff}
+.rtop{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.sm{padding:6px 12px;font-size:14px;white-space:nowrap}
+.libtop{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.libtop h2{font:400 24px/1.2 Newsreader,Georgia,serif;margin:0}
+.item{display:flex;gap:14px;padding:16px 0;border-top:1px solid var(--line)}
+.item:first-of-type{border-top:0}
+.thumb{width:76px;height:76px;object-fit:cover;border-radius:10px;border:1px solid var(--line);flex:none;background:var(--soft)}
+.ib{min-width:0;flex:1}
+.it{font-weight:500}.idt{color:var(--mute);font-size:13px}
+.dots{display:flex;gap:5px;margin:6px 0}.dots i{width:14px;height:14px;border-radius:50%;border:1px solid var(--line)}
+.pv{margin:0 0 10px;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mute);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;cursor:pointer}
+.pv.open{display:block;color:var(--ink)}
+.act{display:flex;flex-wrap:wrap;gap:8px}
+.del{color:#c0392b}
 [hidden]{display:none!important}
 @media (max-width:520px){h1{font-size:32px}.row{flex-direction:column}}
 </style>
@@ -105,7 +119,7 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
   <p id="status" role="status"></p>
 
   <section class="card" id="result" hidden>
-    <p class="meta" id="rTag"></p>
+    <div class="rtop"><p class="meta" id="rTag"></p><button class="ghost sm" id="saveBtn" type="button">Save</button></div>
     <h2 id="rName"></h2>
     <div class="sw" id="rSw"></div>
     <p class="kv"><b>Effects:</b> <span id="rFx"></span></p>
@@ -118,6 +132,12 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
       <div class="top"><h2>Style-only prompt (without subject)</h2><button class="copy" data-t="rStyle">Copy style prompt</button></div>
       <p id="rStyle"></p>
     </div>
+  </section>
+
+  <section class="card" id="lib">
+    <div class="libtop"><h2>Saved prompts <span id="libCount" class="meta"></span></h2><button class="ghost sm" id="clearAll" type="button" hidden>Delete all</button></div>
+    <div id="libList"></div>
+    <p class="note" id="libEmpty">Nothing saved yet. Analyze an image and tap Save.</p>
   </section>
 </main>
 
@@ -370,6 +390,9 @@ async function run(){
       i.style.background = c.hex; code.textContent = c.hex;
       s.append(i, document.createTextNode(c.name + ' '), code); sw.append(s);
     });
+    cur = Object.assign({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), src: mode === 'ai' ? 'Gemini' : 'Visual scan' }, r);
+    try { curThumb = sample(img, 160).c.toDataURL('image/jpeg', .72); } catch (e) { curThumb = ''; }
+    $('#saveBtn').textContent = 'Save'; $('#saveBtn').disabled = false;
     $('#result').hidden = false; status('');
     $('#result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   } catch (e) {
@@ -385,6 +408,52 @@ document.querySelectorAll('.copy').forEach(b => b.onclick = async () => {
 });
 if (location.protocol === 'file:') status('Opened as a local file: the image picker may not work in some viewers, and Pinterest links need the hosted version. Open it in Chrome, or use Download image in Pinterest.');
 else if (window.top !== window.self) status('This page is running inside a preview. If the picker does not open, open the site in Chrome.');
+
+/* ---------- saved prompts ---------- */
+let cur = null, curThumb = '', lib = [];
+try { lib = JSON.parse(localStorage.getItem('sp_lib') || '[]'); } catch (e) { lib = []; }
+function persist(){
+  try { localStorage.setItem('sp_lib', JSON.stringify(lib)); return true; }
+  catch (e) { status('Storage is full. Delete some saved prompts and try again.', true); return false; }
+}
+const mk = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
+async function copyText(t, b){
+  const old = b.textContent;
+  try { await navigator.clipboard.writeText(t); }
+  catch (e) { const a = document.createElement('textarea'); a.value = t; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); }
+  b.textContent = 'Copied'; setTimeout(() => b.textContent = old, 1400);
+}
+function renderLib(){
+  const list = $('#libList'); list.innerHTML = '';
+  $('#libEmpty').hidden = lib.length > 0; $('#clearAll').hidden = !lib.length;
+  $('#libCount').textContent = lib.length ? '(' + lib.length + ')' : '';
+  lib.forEach(it => {
+    const row = mk('div', 'item'), th = mk('img', 'thumb'), body = mk('div', 'ib');
+    if (it.thumb) th.src = it.thumb; th.alt = '';
+    const t = mk('div', 'it'); t.textContent = it.name;
+    const d = mk('div', 'idt'); d.textContent = new Date(it.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + (it.src ? ' · ' + it.src : '');
+    const dots = mk('div', 'dots'); (it.pal || []).forEach(c => { const i = mk('i'); i.style.background = c.hex; i.title = c.hex; dots.append(i); });
+    const pv = mk('p', 'pv'); pv.textContent = it.desc; pv.title = 'Tap to expand'; pv.onclick = () => pv.classList.toggle('open');
+    const act = mk('div', 'act');
+    [['Copy prompt', it.desc], ['Copy style', it.style]].forEach(([l, v]) => { const b = mk('button', 'copy'); b.type = 'button'; b.textContent = l; b.onclick = () => copyText(v, b); act.append(b); });
+    const del = mk('button', 'copy del'); del.type = 'button'; del.textContent = 'Delete';
+    del.onclick = () => { lib = lib.filter(x => x.id !== it.id); persist(); renderLib(); };
+    act.append(del); body.append(t, d, dots, pv, act); row.append(th, body); list.append(row);
+  });
+}
+$('#saveBtn').onclick = () => {
+  if (!cur || lib.some(x => x.id === cur.id)) return;
+  lib.unshift({ id: cur.id, t: Date.now(), name: cur.name, pal: cur.pal, fx: cur.fx, env: cur.env, desc: cur.desc, style: cur.style, thumb: curThumb, src: cur.src });
+  if (!persist()) { lib.shift(); return; }
+  $('#saveBtn').textContent = 'Saved'; $('#saveBtn').disabled = true; renderLib();
+};
+let armed = 0;
+$('#clearAll').onclick = () => {
+  const b = $('#clearAll');
+  if (!armed) { armed = setTimeout(() => { armed = 0; b.textContent = 'Delete all'; }, 3000); b.textContent = 'Tap again to confirm'; return; }
+  clearTimeout(armed); armed = 0; b.textContent = 'Delete all'; lib = []; persist(); renderLib();
+};
+renderLib();
 </script>
 </body>
 </html>
