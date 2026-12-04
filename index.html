@@ -31,7 +31,7 @@ button{font:inherit;cursor:pointer;border:0;color:inherit;background:none}
 .row{display:flex;gap:8px}
 input{flex:1;min-width:0;font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:11px 12px}
 input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#keyBox{display:none}
+#keyBox{display:none}.eng{margin-bottom:14px}.eng button{flex:1}
 #keyBox small,.note{color:var(--mute);font-size:13px;display:block;margin-top:8px}
 #keyBox a{color:var(--accent)}
 #status{min-height:22px;color:var(--mute);font-size:14px;margin:0 0 12px}
@@ -78,7 +78,7 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
     <div class="tools">
       <div class="seg" role="group" aria-label="Analysis mode">
         <button id="mScan" aria-pressed="true">Free Visual Scan</button>
-        <button id="mAI" aria-pressed="false">Gemini AI</button>
+        <button id="mAI" aria-pressed="false">AI engines</button>
       </div>
       <button class="ghost" id="clear">Clear</button>
     </div>
@@ -103,9 +103,14 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
   </section>
 
   <section class="card" id="keyBox">
-    <span class="label">Gemini API key · Gemini 3.8 Flash (backup: 3.5)</span>
+    <span class="label">AI engine</span>
+    <div class="seg eng" role="group" aria-label="AI engine">
+      <button type="button" data-e="gemini" aria-pressed="true">Gemini</button>
+      <button type="button" data-e="groq" aria-pressed="false">Groq</button>
+      <button type="button" data-e="openrouter" aria-pressed="false">OpenRouter</button>
+    </div>
     <div class="row">
-      <input id="key" type="password" placeholder="Paste your Gemini API key" autocomplete="off" aria-label="Gemini API key">
+      <input id="key" type="password" placeholder="Paste your API key" autocomplete="off" aria-label="API key">
       <button class="ghost" id="showKey" type="button">Show</button>
     </div>
     <div class="row" style="margin-top:10px">
@@ -113,7 +118,7 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
       <button class="ghost" id="rmKey" type="button">Remove key</button>
     </div>
     <small id="keyState"></small>
-    <small>Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. It stays in this browser and is sent only to Google.</small>
+    <small id="engHelp"></small>
   </section>
 
   <p id="status" role="status"></p>
@@ -152,16 +157,42 @@ function setMode(m){
   $('#mAI').setAttribute('aria-pressed', m === 'ai');
   $('#keyBox').style.display = m === 'ai' ? 'block' : 'none';
   $('#goLink').textContent = 'Analyze';
-  if (img && (m === 'scan' || $('#key').value.trim())) run();
+  if (img && (m === 'scan' || Object.keys(ENG).some(getKey))) run();
 }
 $('#mScan').onclick = () => setMode('scan');
 $('#mAI').onclick = () => setMode('ai');
-function keyState(){ $('#keyState').textContent = $('#key').value.trim() ? 'Key ready, saved in this browser.' : 'No key yet. Paste one above to use Gemini.'; }
-try { $('#key').value = localStorage.getItem('gkey') || ''; } catch (e) {}
-keyState();
+const ENG = {
+  gemini: { name: 'Gemini', url: '', models: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'],
+    help: 'Gemini 3.8 Flash, with 3.5 as backup. Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.' },
+  groq: { name: 'Groq', url: 'https://api.groq.com/openai/v1/chat/completions', models: ['qwen/qwen3.8-27b', 'qwen/qwen3.6-27b'],
+    help: 'Qwen 3.8 vision on Groq, very fast. Free key at <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com</a>.' },
+  openrouter: { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1/chat/completions', models: ['openrouter/free'],
+    help: 'Picks a free vision model for each request. Free models change and some may log prompts. Free key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>.' }
+};
+const KEYS = {};
+let eng = 'gemini';
+try {
+  Object.keys(ENG).forEach(e => KEYS[e] = localStorage.getItem('k_' + e) || (e === 'gemini' ? localStorage.getItem('gkey') || '' : ''));
+  const se = localStorage.getItem('eng'); if (ENG[se]) eng = se;
+} catch (e) {}
+const getKey = e => (KEYS[e] || '').trim();
+function keyState(){
+  const have = Object.keys(ENG).filter(getKey).length;
+  $('#keyState').textContent = getKey(eng)
+    ? 'Key ready, saved in this browser.' + (have > 1 ? ' If this engine is busy, the others are tried automatically.' : ' Add a key for another engine to get automatic backup.')
+    : 'No ' + ENG[eng].name + ' key yet.';
+}
+function setEng(e){
+  eng = e; try { localStorage.setItem('eng', e); } catch (x) {}
+  document.querySelectorAll('[data-e]').forEach(b => b.setAttribute('aria-pressed', b.dataset.e === e));
+  $('#key').value = getKey(e); $('#key').placeholder = 'Paste your ' + ENG[e].name + ' API key';
+  $('#engHelp').innerHTML = ENG[e].help; keyState();
+}
+document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => setEng(b.dataset.e));
 $('#showKey').onclick = () => { const k = $('#key'), show = k.type === 'password'; k.type = show ? 'text' : 'password'; $('#showKey').textContent = show ? 'Hide' : 'Show'; };
-$('#key').addEventListener('input', () => { try { localStorage.setItem('gkey', $('#key').value.trim()); } catch (e) {} keyState(); });
-$('#rmKey').onclick = () => { $('#key').value = ''; try { localStorage.removeItem('gkey'); } catch (e) {} keyState(); };
+$('#key').addEventListener('input', () => { KEYS[eng] = $('#key').value.trim(); try { localStorage.setItem('k_' + eng, KEYS[eng]); } catch (e) {} keyState(); });
+$('#rmKey').onclick = () => { $('#key').value = ''; KEYS[eng] = ''; try { localStorage.removeItem('k_' + eng); if (eng === 'gemini') localStorage.removeItem('gkey'); } catch (e) {} keyState(); };
+setEng(eng);
 
 function status(msg, err){ const s = $('#status'); s.textContent = msg || ''; s.className = err ? 'err' : ''; }
 
@@ -262,7 +293,7 @@ document.addEventListener('paste', e => { const f = [...(e.clipboardData?.files 
 $('#goLink').onclick = fromLink;
 $('#url').onkeydown = e => { if (e.key === 'Enter') fromLink(); };
 $('#url').addEventListener('paste', () => setTimeout(fromLink, 60));
-$('#goAI').onclick = () => { if (!$('#key').value.trim()) return status('Paste your Gemini API key first.', true); if (!img) return status('Key saved. Now upload an image or insert a link.'); run(); };
+$('#goAI').onclick = () => { if (!Object.keys(ENG).some(getKey)) return status('Paste your ' + ENG[eng].name + ' API key first.', true); if (!img) return status('Key saved. Now upload an image or insert a link.'); run(); };
 
 /* ---------- free visual scan ---------- */
 function sample(i, max){
@@ -344,35 +375,63 @@ function scanResult(i){
 }
 
 /* ---------- Gemini AI ---------- */
+function parseJSON(t){
+  t = String(t || '').replace(/<think>[\s\S]*?<\/think>/g, '');
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a < 0 || b <= a) return null;
+  try { const o = JSON.parse(t.slice(a, b + 1)); return o && o.descriptive_prompt && o.style_prompt ? o : null; } catch (e) { return null; }
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function callEngine(e, key, ask, data){
+  const E = ENG[e]; let lastErr = new Error(E.name + ' failed.');
+  for (const m of E.models) {
+    for (let t = 0; t < 3; t++) {
+      let res, j;
+      try {
+        res = e === 'gemini'
+          ? await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent?key=' + encodeURIComponent(key), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: ask }, { inline_data: { mime_type: 'image/jpeg', data } }] }], generationConfig: { responseMimeType: 'application/json' } }) })
+          : await fetch(E.url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key }, body: JSON.stringify({ model: m, max_tokens: 2000, messages: [{ role: 'user', content: [{ type: 'text', text: ask }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + data } }] }] }) });
+        j = await res.json().catch(() => ({}));
+      } catch (err) { lastErr = new Error(E.name + ': network error.'); break; }
+      const msg = String(j.error?.message || j.message || '');
+      if (res.ok) {
+        const txt = e === 'gemini' ? (j.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('') : (j.choices?.[0]?.message?.content || '');
+        const o = parseJSON(txt);
+        if (o) return { o, model: m, used: j.model || m };
+        lastErr = new Error(E.name + ' returned an unreadable answer.'); break;
+      }
+      if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(msg))) throw new Error(E.name + ' rejected this API key.');
+      if (res.status === 503 || res.status === 502 || res.status === 500) {
+        lastErr = new Error(E.name + ' is very busy right now.');
+        if (t < 2) { status(E.name + ' is busy, retrying…'); await wait(2000 * (t + 1)); continue; }
+        break;
+      }
+      if (res.status === 429) { lastErr = new Error(E.name + ' free limit reached for now.'); break; }
+      if (res.status === 404) { lastErr = new Error(E.name + ' model ' + m + ' is not available.'); break; }
+      lastErr = new Error(E.name + ': ' + (msg || 'request failed.')); break;
+    }
+  }
+  throw lastErr;
+}
 async function aiResult(i){
-  const key = $('#key').value.trim();
-  if (!key) throw new Error('Paste your Gemini API key first.');
-  try { localStorage.setItem('gkey', key); } catch (e) {}
+  const order = [eng, ...Object.keys(ENG).filter(e => e !== eng)].filter(getKey);
+  if (!order.length) throw new Error('Paste your ' + ENG[eng].name + ' API key first.');
   const { c } = sample(i, 1024), data = c.toDataURL('image/jpeg', .85).split(',')[1];
   const pal = palette(i), orient = i.naturalWidth / i.naturalHeight < .85 ? 'Vertical portrait' : i.naturalWidth / i.naturalHeight > 1.2 ? 'Horizontal landscape' : 'Square';
-  const ask = `Analyze the VISUAL ART STYLE of this image: medium, rendering technique, lighting, color treatment, texture, effects, mood. Return JSON only with keys: name (a short style title), tagline (one line describing the medium), effects (short phrase), environment (short phrase on background and depth), descriptive_prompt (an image-generation prompt that recreates the composition and style, starting with the ${orient} orientation and ending with the palette hex codes ${pal.map(p => p.hex).join(', ')}), style_prompt (same style description with no subject and no composition, reusable as a style reference, also ending with the palette hex codes).`;
-  const body = JSON.stringify({ contents: [{ parts: [{ text: ask }, { inline_data: { mime_type: 'image/jpeg', data } }] }], generationConfig: { responseMimeType: 'application/json' } });
-  const models = ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
-  let res, j, used = models[0];
-  for (const m of models) {
-    used = m;
-    for (let t = 0; t < 3; t++) {
-      res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent?key=' + encodeURIComponent(key), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
-      j = await res.json().catch(() => ({}));
-      if (res.status !== 503) break;
-      status('Gemini is busy, retrying…');
-      await new Promise(r => setTimeout(r, 2000 * (t + 1)));
+  const ask = `Analyze the VISUAL ART STYLE of this image: medium, rendering technique, lighting, color treatment, texture, effects, mood. Return JSON only (no extra text) with keys: name (a short style title), tagline (one line describing the medium), effects (short phrase), environment (short phrase on background and depth), descriptive_prompt (an image-generation prompt that recreates the composition and style, starting with the ${orient} orientation and ending with the palette hex codes ${pal.map(p => p.hex).join(', ')}), style_prompt (same style description with no subject and no composition, reusable as a style reference, also ending with the palette hex codes).`;
+  let lastErr;
+  for (const e of order) {
+    try {
+      status(ENG[e].name + ' is analyzing the image…');
+      const { o, model, used } = await callEngine(e, getKey(e), ask, data);
+      const note = (e !== eng || model !== ENG[e].models[0]) ? 'analyzed by ' + ENG[e].name + ' · ' + used : '';
+      return { note, name: o.name || 'Custom Style', tag: o.tagline, pal, fx: o.effects, env: o.environment, desc: o.descriptive_prompt, style: o.style_prompt };
+    } catch (err) {
+      lastErr = err;
+      if (order.length > 1 && e !== order[order.length - 1]) status(err.message + ' Trying the next engine…');
     }
-    if (res.ok || ![404, 429, 500, 503].includes(res.status)) break;
-    status('Trying another Gemini model…');
   }
-  if (!res.ok) {
-    const msg = j.error?.message || '';
-    throw new Error(res.status === 503 ? 'Gemini is very busy right now. Wait a minute and try again.' : res.status === 429 ? 'Gemini free-tier limit reached. Wait a minute and try again.' : /API key/i.test(msg) ? 'Gemini rejected this API key. Check it and try again.' : (msg || 'Gemini request failed.'));
-  }
-  const txt = (j.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('');
-  const o = JSON.parse(txt.replace(/```json|```/g, '').trim());
-  return { note: used !== models[0] ? 'analyzed by ' + used : '', name: o.name, tag: o.tagline, pal, fx: o.effects, env: o.environment, desc: o.descriptive_prompt, style: o.style_prompt };
+  throw lastErr;
 }
 
 /* ---------- render ---------- */
