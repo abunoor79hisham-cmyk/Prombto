@@ -52,7 +52,7 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
 .copy.main{background:var(--accent);border-color:var(--accent);color:#fff}
 .rtop{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .sm{padding:6px 12px;font-size:14px;white-space:nowrap}
-.libtop{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.libtop{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px}.libbtns{display:flex;gap:8px;flex-wrap:wrap}.itop{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.star{font-size:22px;line-height:1;padding:0 4px;color:var(--mute)}.star.on{color:#e0a100}
 .libtop h2{font:400 24px/1.2 Newsreader,Georgia,serif;margin:0}
 .item{display:flex;gap:14px;padding:16px 0;border-top:1px solid var(--line)}
 .item:first-of-type{border-top:0}
@@ -140,7 +140,7 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
   </section>
 
   <section class="card" id="lib">
-    <div class="libtop"><h2>Saved prompts <span id="libCount" class="meta"></span></h2><button class="ghost sm" id="clearAll" type="button" hidden>Delete all</button></div>
+    <div class="libtop"><h2>Saved prompts <span id="libCount" class="meta"></span></h2><div class="libbtns"><button class="ghost sm" id="favFilter" type="button" hidden>☆ Favorites</button><button class="ghost sm" id="clearAll" type="button" hidden>Delete all</button></div></div>
     <div id="libList"></div>
     <p class="note" id="libEmpty">Nothing saved yet. Analyze an image and tap Save.</p>
   </section>
@@ -482,14 +482,24 @@ async function copyText(t, b){
   catch (e) { const a = document.createElement('textarea'); a.value = t; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); }
   b.textContent = 'Copied'; setTimeout(() => b.textContent = old, 1400);
 }
+let armed = 0, favOnly = false;
+const clearLabel = () => lib.some(x => x.fav) ? 'Clear unstarred' : 'Delete all';
 function renderLib(){
   const list = $('#libList'); list.innerHTML = '';
-  $('#libEmpty').hidden = lib.length > 0; $('#clearAll').hidden = !lib.length;
-  $('#libCount').textContent = lib.length ? '(' + lib.length + ')' : '';
-  lib.forEach(it => {
+  const shown = favOnly ? lib.filter(x => x.fav) : lib, favs = lib.filter(x => x.fav).length;
+  $('#libEmpty').hidden = shown.length > 0;
+  $('#libEmpty').textContent = favOnly ? 'No favorites yet. Tap the star on a saved prompt.' : 'Nothing saved yet. Analyze an image and tap Save.';
+  $('#libCount').textContent = lib.length ? '(' + (favOnly ? shown.length + ' of ' + lib.length : lib.length) + ')' : '';
+  const ff = $('#favFilter'); ff.hidden = !lib.length; ff.textContent = (favOnly ? '★' : '☆') + ' Favorites' + (favs ? ' ' + favs : ''); ff.setAttribute('aria-pressed', favOnly);
+  const ca = $('#clearAll'); ca.hidden = !lib.some(x => !x.fav); if (!armed) ca.textContent = clearLabel();
+  shown.forEach(it => {
     const row = mk('div', 'item'), th = mk('img', 'thumb'), body = mk('div', 'ib');
     if (it.thumb) th.src = it.thumb; th.alt = '';
-    const t = mk('div', 'it'); t.textContent = it.name;
+    const top = mk('div', 'itop'), t = mk('div', 'it'); t.textContent = it.name;
+    const star = mk('button', 'star' + (it.fav ? ' on' : '')); star.type = 'button'; star.textContent = it.fav ? '★' : '☆';
+    star.setAttribute('aria-label', it.fav ? 'Remove from favorites' : 'Add to favorites'); star.setAttribute('aria-pressed', !!it.fav);
+    star.onclick = () => { it.fav = !it.fav; persist(); renderLib(); };
+    top.append(t, star);
     const d = mk('div', 'idt'); d.textContent = new Date(it.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + (it.src ? ' · ' + it.src : '');
     const dots = mk('div', 'dots'); (it.pal || []).forEach(c => { const i = mk('i'); i.style.background = c.hex; i.title = c.hex; dots.append(i); });
     const pv = mk('p', 'pv'); pv.textContent = it.desc; pv.title = 'Tap to expand'; pv.onclick = () => pv.classList.toggle('open');
@@ -497,7 +507,7 @@ function renderLib(){
     [['Copy prompt', it.desc], ['Copy style', it.style]].forEach(([l, v]) => { const b = mk('button', 'copy'); b.type = 'button'; b.textContent = l; b.onclick = () => copyText(v, b); act.append(b); });
     const del = mk('button', 'copy del'); del.type = 'button'; del.textContent = 'Delete';
     del.onclick = () => { lib = lib.filter(x => x.id !== it.id); persist(); renderLib(); };
-    act.append(del); body.append(t, d, dots, pv, act); row.append(th, body); list.append(row);
+    act.append(del); body.append(top, d, dots, pv, act); row.append(th, body); list.append(row);
   });
 }
 $('#saveBtn').onclick = () => {
@@ -506,12 +516,12 @@ $('#saveBtn').onclick = () => {
   if (!persist()) { lib.shift(); return; }
   $('#saveBtn').textContent = 'Saved'; $('#saveBtn').disabled = true; renderLib();
 };
-let armed = 0;
 $('#clearAll').onclick = () => {
   const b = $('#clearAll');
-  if (!armed) { armed = setTimeout(() => { armed = 0; b.textContent = 'Delete all'; }, 3000); b.textContent = 'Tap again to confirm'; return; }
-  clearTimeout(armed); armed = 0; b.textContent = 'Delete all'; lib = []; persist(); renderLib();
+  if (!armed) { armed = setTimeout(() => { armed = 0; renderLib(); }, 3000); b.textContent = 'Tap again to confirm'; return; }
+  clearTimeout(armed); armed = 0; lib = lib.filter(x => x.fav); persist(); renderLib();
 };
+$('#favFilter').onclick = () => { favOnly = !favOnly; renderLib(); };
 renderLib();
 </script>
 </body>
