@@ -31,7 +31,7 @@ button{font:inherit;cursor:pointer;border:0;color:inherit;background:none}
 .row{display:flex;gap:8px}
 input{flex:1;min-width:0;font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:11px 12px}
 input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#keyBox{display:none}.eng{margin-bottom:14px}.eng button{flex:1}
+#keyBox{display:none}.chk{display:flex;gap:8px;align-items:center;margin-top:14px;font-size:14px;color:var(--mute)}.chk input{flex:none;width:18px;height:18px;padding:0;accent-color:var(--accent)}.eng{margin-bottom:14px}.eng button{flex:1}
 #keyBox small,.note{color:var(--mute);font-size:13px;display:block;margin-top:8px}
 #keyBox a{color:var(--accent)}
 #status{min-height:22px;color:var(--mute);font-size:14px;margin:0 0 12px}
@@ -121,6 +121,7 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
       <button class="dark" id="goAI" type="button">Save key and analyze</button>
       <button class="ghost" id="rmKey" type="button">Remove key</button>
     </div>
+    <label class="chk"><input type="checkbox" id="backup"> Use my other engines as backup if this one fails</label>
     <small id="keyState"></small>
     <small id="engHelp"></small>
   </section>
@@ -179,6 +180,8 @@ const ENG = {
     help: 'Picks a free vision model for each request. Free models change and some may log prompts. Free key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>.' }
 };
 const KEYS = {};
+let useBackup = false;
+try { useBackup = localStorage.getItem('backup') === '1'; } catch (e) {}
 let eng = 'gemini';
 try {
   Object.keys(ENG).forEach(e => KEYS[e] = localStorage.getItem('k_' + e) || (e === 'gemini' ? localStorage.getItem('gkey') || '' : ''));
@@ -188,7 +191,7 @@ const getKey = e => (KEYS[e] || '').trim();
 function keyState(){
   const have = Object.keys(ENG).filter(getKey).length;
   $('#keyState').textContent = getKey(eng)
-    ? 'Key ready, saved in this browser.' + (have > 1 ? ' If this engine is busy, the others are tried automatically.' : ' Add a key for another engine to get automatic backup.')
+    ? 'Key ready, saved in this browser.' + (useBackup ? (have > 1 ? ' Backup engines are on.' : ' Backup is on, but it needs a key for another engine.') : ' Only ' + ENG[eng].name + ' will be used.')
     : 'No ' + ENG[eng].name + ' key yet.';
 }
 function setEng(e){
@@ -201,6 +204,8 @@ document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => setEng(b.da
 $('#showKey').onclick = () => { const k = $('#key'), show = k.type === 'password'; k.type = show ? 'text' : 'password'; $('#showKey').textContent = show ? 'Hide' : 'Show'; };
 $('#key').addEventListener('input', () => { KEYS[eng] = $('#key').value.trim(); try { localStorage.setItem('k_' + eng, KEYS[eng]); } catch (e) {} keyState(); });
 $('#rmKey').onclick = () => { $('#key').value = ''; KEYS[eng] = ''; try { localStorage.removeItem('k_' + eng); if (eng === 'gemini') localStorage.removeItem('gkey'); } catch (e) {} keyState(); };
+$('#backup').checked = useBackup;
+$('#backup').onchange = () => { useBackup = $('#backup').checked; try { localStorage.setItem('backup', useBackup ? '1' : '0'); } catch (e) {} keyState(); };
 setEng(eng);
 
 function status(msg, err){ const s = $('#status'); s.textContent = msg || ''; s.className = err ? 'err' : ''; }
@@ -439,12 +444,13 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 async function callEngine(e, key, ask, datas){
   const E = ENG[e]; let lastErr = new Error(E.name + ' failed.');
   for (const m of E.models) {
-    for (let t = 0; t < 3; t++) {
+    let maxTok = 2000;
+    for (let t = 0; t < 4; t++) {
       let res, j;
       try {
         res = e === 'gemini'
           ? await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent?key=' + encodeURIComponent(key), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: ask }, ...datas.map(d => ({ inline_data: { mime_type: 'image/jpeg', data: d } }))] }], generationConfig: { responseMimeType: 'application/json' } }) })
-          : await fetch(E.url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key }, body: JSON.stringify({ model: m, max_tokens: 2000, messages: [{ role: 'user', content: [{ type: 'text', text: ask }, ...datas.map(d => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + d } }))] }] }) });
+          : await fetch(E.url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key }, body: JSON.stringify({ model: m, max_tokens: maxTok, messages: [{ role: 'user', content: [{ type: 'text', text: ask }, ...datas.map(d => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + d } }))] }] }) });
         j = await res.json().catch(() => ({}));
       } catch (err) { lastErr = new Error(E.name + ': network error.'); break; }
       const msg = String(j.error?.message || j.message || '');
@@ -452,15 +458,23 @@ async function callEngine(e, key, ask, datas){
         const txt = e === 'gemini' ? (j.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('') : (j.choices?.[0]?.message?.content || '');
         const o = parseJSON(txt);
         if (o) return { o, model: m, used: j.model || m };
-        lastErr = new Error(E.name + ' returned an unreadable answer.'); break;
+        lastErr = new Error(E.name + ' returned an unreadable answer.');
+        if (t < 3) { maxTok = 4000; status(E.name + ' answer was cut off, retrying…'); continue; }
+        break;
       }
       if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(msg))) throw new Error(E.name + ' rejected this API key.');
       if (res.status === 503 || res.status === 502 || res.status === 500) {
         lastErr = new Error(E.name + ' is very busy right now.');
-        if (t < 2) { status(E.name + ' is busy, retrying…'); await wait(2000 * (t + 1)); continue; }
+        if (t < 3) { status(E.name + ' is busy, retrying…'); await wait(2000 * (t + 1)); continue; }
         break;
       }
-      if (res.status === 429) { lastErr = new Error(E.name + ' free limit reached for now.'); break; }
+      if (res.status === 429) {
+        const mm = msg.match(/try again in ([\d.]+)\s*(ms|s|m)\b/i);
+        const ms = mm ? parseFloat(mm[1]) * (/^ms$/i.test(mm[2]) ? 1 : /^s$/i.test(mm[2]) ? 1000 : 60000) : 0;
+        lastErr = new Error(E.name + ' free limit reached for now.');
+        if (ms && ms <= 20000 && t < 3) { status(E.name + ' limit, waiting ' + Math.ceil(ms / 1000) + ' s…'); await wait(ms + 300); continue; }
+        break;
+      }
       if (res.status === 404) { lastErr = new Error(E.name + ' model ' + m + ' is not available.'); break; }
       lastErr = new Error(E.name + ': ' + (msg || 'request failed.')); break;
     }
@@ -470,7 +484,7 @@ async function callEngine(e, key, ask, datas){
 const MAXF = { gemini: 8, groq: 5, openrouter: 5 };
 const pick = (arr, k) => k >= arr.length ? arr : Array.from({ length: k }, (_, n) => arr[Math.round(n * (arr.length - 1) / (k - 1))]);
 async function aiResult(i){
-  const order = [eng, ...Object.keys(ENG).filter(e => e !== eng)].filter(getKey);
+  const order = [eng, ...(useBackup ? Object.keys(ENG).filter(e => e !== eng) : [])].filter(getKey);
   if (!order.length) throw new Error('Paste your ' + ENG[eng].name + ' API key first.');
   const video = isVideo && vid;
   const one = video ? null : sample(i, 1024).c.toDataURL('image/jpeg', .85).split(',')[1];
@@ -492,6 +506,7 @@ async function aiResult(i){
       if (order.length > 1 && e !== order[order.length - 1]) status(err.message + ' Trying the next engine…');
     }
   }
+  if (!useBackup && Object.keys(ENG).some(e => e !== eng && getKey(e))) lastErr.message += ' You can turn on backup engines below.';
   throw lastErr;
 }
 
