@@ -52,7 +52,11 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
 .copy.main{background:var(--accent);border-color:var(--accent);color:#fff}
 .rtop{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .sm{padding:6px 12px;font-size:14px;white-space:nowrap}
-.libtop{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px}.libbtns{display:flex;gap:8px;flex-wrap:wrap}.itop{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.star{font-size:22px;line-height:1;padding:0 4px;color:var(--mute)}.star.on{color:#e0a100}
+.libtop{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px}.libtabs{margin:10px 0 12px}.libtabs button{flex:1}#libSearch{width:100%;margin-bottom:8px}
+.compact .item{padding:12px 0}.compact .thumb{width:56px;height:56px}.compact .dots,.compact .del{display:none}
+.compact .pv{-webkit-line-clamp:2;color:var(--ink)}.compact .copy{padding:10px 16px}
+.compact .act .copy:first-child{background:var(--accent);border-color:var(--accent);color:#fff}
+.libbtns{display:flex;gap:8px;flex-wrap:wrap}.itop{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.star{font-size:22px;line-height:1;padding:0 4px;color:var(--mute)}.star.on{color:#e0a100}
 .libtop h2{font:400 24px/1.2 Newsreader,Georgia,serif;margin:0}
 .item{display:flex;gap:14px;padding:16px 0;border-top:1px solid var(--line)}
 .item:first-of-type{border-top:0}
@@ -140,7 +144,12 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
   </section>
 
   <section class="card" id="lib">
-    <div class="libtop"><h2>Saved prompts <span id="libCount" class="meta"></span></h2><div class="libbtns"><button class="ghost sm" id="favFilter" type="button" hidden>☆ Favorites</button><button class="ghost sm" id="clearAll" type="button" hidden>Delete all</button></div></div>
+    <div class="libtop"><h2>Saved prompts <span id="libCount" class="meta"></span></h2><div class="libbtns"><button class="ghost sm" id="clearAll" type="button" hidden>Delete all</button></div></div>
+    <div class="seg libtabs" role="tablist" aria-label="Saved prompts view">
+      <button type="button" id="tabAll" aria-pressed="true">All saved</button>
+      <button type="button" id="tabFav" aria-pressed="false">★ Favorites</button>
+    </div>
+    <input id="libSearch" type="search" placeholder="Search saved prompts" aria-label="Search saved prompts" hidden>
     <div id="libList"></div>
     <p class="note" id="libEmpty">Nothing saved yet. Analyze an image and tap Save.</p>
   </section>
@@ -283,6 +292,20 @@ async function pageImage(u, log){
   } catch (e) { log.push('reader: blocked'); }
   return null;
 }
+async function pinServer(u, log){
+  const q = encodeURIComponent(u);
+  try {
+    const r = await fetch('/api/pin?url=' + q);
+    if (!(r.headers.get('content-type') || '').includes('json')) { log.push('pin server: api/pin.js is missing on this site (status ' + r.status + ')'); return null; }
+    const j = await r.json().catch(() => ({}));
+    if (!j.image) { log.push('pin server: ' + (j.error || 'no image') + (j.debug ? ' [' + j.debug + ']' : '')); return null; }
+    try { return await loadImg('/api/pin?img=1&url=' + q, true); } catch (e) {}
+    try { return await loadImg(j.image, true); } catch (e) {}
+    try { return await loadImg(WS(j.image), true); } catch (e) {}
+    log.push('pin server found the image but it could not be loaded');
+  } catch (e) { log.push('pin server: unreachable'); }
+  return null;
+}
 async function fromLink(){
   const m = $('#url').value.trim().match(/https?:\/\/[^\s]+/);
   if (!m) return status('Paste a full link starting with http or https.', true);
@@ -292,9 +315,8 @@ async function fromLink(){
   let found = null;
   if (/^https?:\/\/(?:[\w-]+\.)*(?:pin\.it|pinterest\.[a-z.]+)\//i.test(u)) {
     status('Reading the Pinterest pin…');
-    if (location.protocol.startsWith('http')) {
-      try { found = await loadImg('/api/pin?img=1&url=' + encodeURIComponent(u), true); } catch (e) { log.push('pin server: not set up'); }
-    } else log.push('pin server: page opened as a local file');
+    if (location.protocol.startsWith('http')) found = await pinServer(u, log);
+    else log.push('pin server: page opened as a local file');
   }
   if (!found) { try { found = await loadImg(u, true); } catch (e) { log.push('direct: not an image'); } }
   if (!found) { try { found = await loadImg(WS(u), true); } catch (e) {} }
@@ -527,12 +549,18 @@ let armed = 0, favOnly = false;
 const clearLabel = () => lib.some(x => x.fav) ? 'Clear unstarred' : 'Delete all';
 function renderLib(){
   const list = $('#libList'); list.innerHTML = '';
-  const shown = favOnly ? lib.filter(x => x.fav) : lib, favs = lib.filter(x => x.fav).length;
+  const q = ($('#libSearch').value || '').trim().toLowerCase(), favs = lib.filter(x => x.fav).length;
+  const base = favOnly ? lib.filter(x => x.fav) : lib;
+  const shown = q ? base.filter(x => (x.name + ' ' + x.desc + ' ' + x.style).toLowerCase().includes(q)) : base;
+  list.className = favOnly ? 'compact' : '';
+  $('#tabAll').textContent = 'All saved' + (lib.length ? ' ' + lib.length : '');
+  $('#tabFav').textContent = '★ Favorites' + (favs ? ' ' + favs : '');
+  $('#tabAll').setAttribute('aria-pressed', !favOnly); $('#tabFav').setAttribute('aria-pressed', favOnly);
+  $('#libSearch').hidden = !lib.length;
   $('#libEmpty').hidden = shown.length > 0;
-  $('#libEmpty').textContent = favOnly ? 'No favorites yet. Tap the star on a saved prompt.' : 'Nothing saved yet. Analyze an image and tap Save.';
-  $('#libCount').textContent = lib.length ? '(' + (favOnly ? shown.length + ' of ' + lib.length : lib.length) + ')' : '';
-  const ff = $('#favFilter'); ff.hidden = !lib.length; ff.textContent = (favOnly ? '★' : '☆') + ' Favorites' + (favs ? ' ' + favs : ''); ff.setAttribute('aria-pressed', favOnly);
-  const ca = $('#clearAll'); ca.hidden = !lib.some(x => !x.fav); if (!armed) ca.textContent = clearLabel();
+  $('#libEmpty').textContent = q ? 'No matches.' : favOnly ? 'No favorites yet. Tap the ☆ on a saved prompt to add it here.' : 'Nothing saved yet. Analyze an image and tap Save.';
+  $('#libCount').textContent = '';
+  const ca = $('#clearAll'); ca.hidden = favOnly || !lib.some(x => !x.fav); if (!armed) ca.textContent = clearLabel();
   shown.forEach(it => {
     const row = mk('div', 'item'), th = mk('img', 'thumb'), body = mk('div', 'ib');
     if (it.thumb) th.src = it.thumb; th.alt = '';
@@ -562,7 +590,9 @@ $('#clearAll').onclick = () => {
   if (!armed) { armed = setTimeout(() => { armed = 0; renderLib(); }, 3000); b.textContent = 'Tap again to confirm'; return; }
   clearTimeout(armed); armed = 0; lib = lib.filter(x => x.fav); persist(); renderLib();
 };
-$('#favFilter').onclick = () => { favOnly = !favOnly; renderLib(); };
+$('#tabAll').onclick = () => { favOnly = false; renderLib(); };
+$('#tabFav').onclick = () => { favOnly = true; renderLib(); };
+$('#libSearch').addEventListener('input', renderLib);
 renderLib();
 </script>
 </body>
