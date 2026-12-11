@@ -174,8 +174,8 @@ $('#mAI').onclick = () => setMode('ai');
 const ENG = {
   gemini: { name: 'Gemini', url: '', models: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'],
     help: 'Gemini 3.8 Flash, with 3.5 as backup. Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.' },
-  groq: { name: 'Groq', url: 'https://api.groq.com/openai/v1/chat/completions', models: ['qwen/qwen3.8-27b', 'qwen/qwen3.6-27b'],
-    help: 'Qwen 3.8 vision on Groq, very fast. Free key at <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com</a>.' },
+  groq: { name: 'Groq', url: 'https://api.groq.com/openai/v1/chat/completions', models: ['qwen/qwen3.8-27b'],
+    help: 'Qwen 3.8 vision on Groq, very fast (video uses 3 frames). Free key at <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com</a>.' },
   openrouter: { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1/chat/completions', models: ['openrouter/free'],
     help: 'Picks a free vision model for each request. Free models change and some may log prompts. Free key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>.' }
 };
@@ -445,12 +445,13 @@ async function callEngine(e, key, ask, datas){
   const E = ENG[e]; let lastErr = new Error(E.name + ' failed.');
   for (const m of E.models) {
     let maxTok = 2000;
+    let extra = e === 'groq' ? { reasoning_effort: 'none', response_format: { type: 'json_object' }, temperature: 0.7 } : {};
     for (let t = 0; t < 4; t++) {
       let res, j;
       try {
         res = e === 'gemini'
           ? await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent?key=' + encodeURIComponent(key), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: ask }, ...datas.map(d => ({ inline_data: { mime_type: 'image/jpeg', data: d } }))] }], generationConfig: { responseMimeType: 'application/json' } }) })
-          : await fetch(E.url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key }, body: JSON.stringify({ model: m, max_tokens: maxTok, messages: [{ role: 'user', content: [{ type: 'text', text: ask }, ...datas.map(d => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + d } }))] }] }) });
+          : await fetch(E.url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key }, body: JSON.stringify({ model: m, max_tokens: maxTok, ...extra, messages: [{ role: 'user', content: [{ type: 'text', text: ask }, ...datas.map(d => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + d } }))] }] }) });
         j = await res.json().catch(() => ({}));
       } catch (err) { lastErr = new Error(E.name + ': network error.'); break; }
       const msg = String(j.error?.message || j.message || '');
@@ -463,6 +464,7 @@ async function callEngine(e, key, ask, datas){
         break;
       }
       if (res.status === 401 || res.status === 403 || (res.status === 400 && /api key/i.test(msg))) throw new Error(E.name + ' rejected this API key.');
+      if (res.status === 400 && Object.keys(extra).length) { extra = {}; continue; }
       if (res.status === 503 || res.status === 502 || res.status === 500) {
         lastErr = new Error(E.name + ' is very busy right now.');
         if (t < 3) { status(E.name + ' is busy, retrying…'); await wait(2000 * (t + 1)); continue; }
@@ -475,13 +477,13 @@ async function callEngine(e, key, ask, datas){
         if (ms && ms <= 20000 && t < 3) { status(E.name + ' limit, waiting ' + Math.ceil(ms / 1000) + ' s…'); await wait(ms + 300); continue; }
         break;
       }
-      if (res.status === 404) { lastErr = new Error(E.name + ' model ' + m + ' is not available.'); break; }
+      if (res.status === 404) { if (lastErr.message === E.name + ' failed.') lastErr = new Error(E.name + ' model ' + m + ' is not available.'); break; }
       lastErr = new Error(E.name + ': ' + (msg || 'request failed.')); break;
     }
   }
   throw lastErr;
 }
-const MAXF = { gemini: 8, groq: 5, openrouter: 5 };
+const MAXF = { gemini: 8, groq: 3, openrouter: 5 };
 const pick = (arr, k) => k >= arr.length ? arr : Array.from({ length: k }, (_, n) => arr[Math.round(n * (arr.length - 1) / (k - 1))]);
 async function aiResult(i){
   const order = [eng, ...(useBackup ? Object.keys(ENG).filter(e => e !== eng) : [])].filter(getKey);
