@@ -52,7 +52,12 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
 .copy.main{background:var(--accent);border-color:var(--accent);color:#fff}
 .rtop{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .sm{padding:6px 12px;font-size:14px;white-space:nowrap}
-.libtop{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px}.libtabs{margin:10px 0 12px}.libtabs button{flex:1}#libSearch{width:100%;margin-bottom:8px}
+.libtop{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px}.box textarea{display:block;width:100%;border:0;background:transparent;color:var(--ink);font:13.5px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;resize:none;padding:0;overflow:hidden;outline:0;min-height:60px}
+.box:focus-within{border-color:var(--accent)}
+.ed{display:block;width:100%;min-height:90px;resize:none;overflow:hidden;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;margin:4px 0 12px}
+.ed:focus-visible,.edname:focus-visible{outline:2px solid var(--accent)}
+.edname{width:100%;margin-bottom:6px;font-weight:500}
+.libtabs{margin:10px 0 12px}.libtabs button{flex:1}#libSearch{width:100%;margin-bottom:8px}
 .compact .item{padding:12px 0}.compact .thumb{width:56px;height:56px}.compact .dots,.compact .del{display:none}
 .compact .pv{-webkit-line-clamp:2;color:var(--ink)}.compact .copy{padding:10px 16px}
 .compact .act .copy:first-child{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -134,13 +139,14 @@ input:focus-visible,button:focus-visible,.drop:focus-visible{outline:2px solid v
     <div class="sw" id="rSw"></div>
     <p class="kv"><b id="fxLabel">Effects:</b> <span id="rFx"></span></p>
     <p class="kv"><b>Environment and background:</b> <span id="rEnv"></span></p>
+    <p class="note" style="margin:12px 0 0">Tap a prompt to edit it. Copy and Save use your edited text.</p>
     <div class="box">
-      <div class="top"><h2>Descriptive prompt</h2><button class="copy main" data-t="rDesc">Copy prompt</button></div>
-      <p id="rDesc"></p>
+      <div class="top"><h2>Descriptive prompt</h2><div class="libbtns"><button class="ghost sm" type="button" data-reset="rDesc">Reset</button><button class="copy main" data-t="rDesc">Copy prompt</button></div></div>
+      <textarea id="rDesc" aria-label="Descriptive prompt (editable)" spellcheck="false"></textarea>
     </div>
     <div class="box">
-      <div class="top"><h2>Style-only prompt (without subject)</h2><button class="copy" data-t="rStyle">Copy style prompt</button></div>
-      <p id="rStyle"></p>
+      <div class="top"><h2>Style-only prompt (without subject)</h2><div class="libbtns"><button class="ghost sm" type="button" data-reset="rStyle">Reset</button><button class="copy" data-t="rStyle">Copy style prompt</button></div></div>
+      <textarea id="rStyle" aria-label="Style-only prompt (editable)" spellcheck="false"></textarea>
     </div>
   </section>
 
@@ -522,7 +528,7 @@ async function run(){
     const r = mode === 'ai' ? await aiResult(img) : scanResult(img);
     $('#rTag').textContent = (r.tag || '') + (r.note ? ' · ' + r.note : ''); $('#rName').textContent = r.name;
     $('#fxLabel').textContent = isVideo ? 'Camera and motion:' : 'Effects:'; $('#rFx').textContent = r.fx; $('#rEnv').textContent = r.env;
-    $('#rDesc').textContent = r.desc; $('#rStyle').textContent = r.style;
+    $('#rDesc').value = r.desc; $('#rStyle').value = r.style; orig = { desc: r.desc, style: r.style };
     const sw = $('#rSw'); sw.innerHTML = '';
     r.pal.forEach(c => {
       const s = document.createElement('span'), i = document.createElement('i'), code = document.createElement('code');
@@ -532,7 +538,7 @@ async function run(){
     cur = Object.assign({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), src: r.engine || 'Visual scan', kind: isVideo ? 'video' : 'image' }, r);
     try { curThumb = sample(img, 160).c.toDataURL('image/jpeg', .72); } catch (e) { curThumb = ''; }
     $('#saveBtn').textContent = 'Save'; $('#saveBtn').disabled = false;
-    $('#result').hidden = false; status('');
+    $('#result').hidden = false; growAll(); status('');
     $('#result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   } catch (e) {
     status(e.message === 'load' ? 'The image could not be read.' : e.message, true);
@@ -540,7 +546,7 @@ async function run(){
   busy = false;
 }
 document.querySelectorAll('.copy').forEach(b => b.onclick = async () => {
-  const t = $('#' + b.dataset.t).textContent, old = b.textContent;
+  const t = $('#' + b.dataset.t).value, old = b.textContent;
   try { await navigator.clipboard.writeText(t); }
   catch (e) { const a = document.createElement('textarea'); a.value = t; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); }
   b.textContent = 'Copied'; setTimeout(() => b.textContent = old, 1400);
@@ -549,7 +555,9 @@ if (location.protocol === 'file:') status('Opened as a local file: the image pic
 else if (window.top !== window.self) status('This page is running inside a preview. If the picker does not open, open the site in Chrome.');
 
 /* ---------- saved prompts ---------- */
-let cur = null, curThumb = '', lib = [];
+let cur = null, curThumb = '', lib = [], orig = { desc: '', style: '' }, editId = null;
+const grow = el => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; };
+const growAll = () => ['#rDesc', '#rStyle'].forEach(id => grow($(id)));
 try { lib = JSON.parse(localStorage.getItem('sp_lib') || '[]'); } catch (e) { lib = []; }
 function persist(){
   try { localStorage.setItem('sp_lib', JSON.stringify(lib)); return true; }
@@ -588,20 +596,46 @@ function renderLib(){
     top.append(t, star);
     const d = mk('div', 'idt'); d.textContent = (it.kind === 'video' ? 'Video · ' : '') + new Date(it.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + (it.src ? ' · ' + it.src : '');
     const dots = mk('div', 'dots'); (it.pal || []).forEach(c => { const i = mk('i'); i.style.background = c.hex; i.title = c.hex; dots.append(i); });
-    const pv = mk('p', 'pv'); pv.textContent = it.desc; pv.title = 'Tap to expand'; pv.onclick = () => pv.classList.toggle('open');
     const act = mk('div', 'act');
+    if (editId === it.id) {
+      const nm = mk('input', 'edname'); nm.value = it.name; nm.setAttribute('aria-label', 'Title');
+      const l1 = mk('div', 'idt'); l1.textContent = 'Descriptive prompt';
+      const t1 = mk('textarea', 'ed'); t1.value = it.desc; t1.spellcheck = false;
+      const l2 = mk('div', 'idt'); l2.textContent = 'Style-only prompt';
+      const t2 = mk('textarea', 'ed'); t2.value = it.style; t2.spellcheck = false;
+      [t1, t2].forEach(t => t.addEventListener('input', () => grow(t)));
+      const sv = mk('button', 'copy main'); sv.type = 'button'; sv.textContent = 'Save changes';
+      sv.onclick = () => { it.name = nm.value.trim() || it.name; it.desc = t1.value.trim() || it.desc; it.style = t2.value.trim() || it.style; persist(); editId = null; renderLib(); };
+      const cn = mk('button', 'copy'); cn.type = 'button'; cn.textContent = 'Cancel'; cn.onclick = () => { editId = null; renderLib(); };
+      act.append(sv, cn); body.append(nm, d, l1, t1, l2, t2, act); row.append(th, body); list.append(row);
+      setTimeout(() => { grow(t1); grow(t2); }, 0);
+      return;
+    }
+    const pv = mk('p', 'pv'); pv.textContent = it.desc; pv.title = 'Tap to expand'; pv.onclick = () => pv.classList.toggle('open');
     [['Copy prompt', it.desc], ['Copy style', it.style]].forEach(([l, v]) => { const b = mk('button', 'copy'); b.type = 'button'; b.textContent = l; b.onclick = () => copyText(v, b); act.append(b); });
+    const ed = mk('button', 'copy'); ed.type = 'button'; ed.textContent = 'Edit'; ed.onclick = () => { editId = it.id; renderLib(); };
     const del = mk('button', 'copy del'); del.type = 'button'; del.textContent = 'Delete';
     del.onclick = () => { lib = lib.filter(x => x.id !== it.id); persist(); renderLib(); };
-    act.append(del); body.append(top, d, dots, pv, act); row.append(th, body); list.append(row);
+    act.append(ed, del); body.append(top, d, dots, pv, act); row.append(th, body); list.append(row);
   });
 }
 $('#saveBtn').onclick = () => {
-  if (!cur || lib.some(x => x.id === cur.id)) return;
-  lib.unshift({ id: cur.id, t: Date.now(), name: cur.name, pal: cur.pal, fx: cur.fx, env: cur.env, desc: cur.desc, style: cur.style, thumb: curThumb, src: cur.src, kind: cur.kind });
-  if (!persist()) { lib.shift(); return; }
+  if (!cur) return;
+  const desc = $('#rDesc').value.trim() || cur.desc, style = $('#rStyle').value.trim() || cur.style;
+  const ex = lib.find(x => x.id === cur.id);
+  if (ex) { ex.desc = desc; ex.style = style; if (!persist()) return; }
+  else {
+    lib.unshift({ id: cur.id, t: Date.now(), name: cur.name, pal: cur.pal, fx: cur.fx, env: cur.env, desc, style, thumb: curThumb, src: cur.src, kind: cur.kind });
+    if (!persist()) { lib.shift(); return; }
+  }
   $('#saveBtn').textContent = 'Saved'; $('#saveBtn').disabled = true; renderLib();
 };
+function markDirty(){
+  const ex = cur && lib.find(x => x.id === cur.id);
+  if (ex && ($('#rDesc').value.trim() !== ex.desc || $('#rStyle').value.trim() !== ex.style)) { $('#saveBtn').textContent = 'Update saved'; $('#saveBtn').disabled = false; }
+}
+['#rDesc', '#rStyle'].forEach(id => $(id).addEventListener('input', e => { grow(e.target); markDirty(); }));
+document.querySelectorAll('[data-reset]').forEach(b => b.onclick = () => { const el = $('#' + b.dataset.reset); el.value = b.dataset.reset === 'rDesc' ? orig.desc : orig.style; grow(el); markDirty(); });
 $('#clearAll').onclick = () => {
   const b = $('#clearAll');
   if (!armed) { armed = setTimeout(() => { armed = 0; renderLib(); }, 3000); b.textContent = 'Tap again to confirm'; return; }
